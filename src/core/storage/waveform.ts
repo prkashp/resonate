@@ -1,4 +1,5 @@
 import { PeakStore } from '../waveform/peaks';
+import { base64ToBytes, bytesToBase64 } from './bytes';
 
 const PREFIX = 'wave:';
 
@@ -10,12 +11,7 @@ interface StoredPeaks {
 }
 
 export function encodePeaks(store: PeakStore): StoredPeaks {
-  let binary = '';
-  const chunk = 0x8000;
-  for (let i = 0; i < store.data.length; i += chunk) {
-    binary += String.fromCharCode(...store.data.subarray(i, i + chunk));
-  }
-  return { v: 1, duration: store.duration, data: btoa(binary) };
+  return { v: 1, duration: store.duration, data: bytesToBase64(store.data) };
 }
 
 /** Returns null for anything that is not a valid, correctly sized record. */
@@ -25,15 +21,8 @@ export function decodePeaks(raw: unknown): PeakStore | null {
   if (v !== 1 || typeof duration !== 'number' || typeof data !== 'string') return null;
   const size = PeakStore.bucketCount(duration);
   if (size === 0) return null;
-  try {
-    const binary = atob(data);
-    if (binary.length !== size) return null;
-    const bytes = new Uint8Array(size);
-    for (let i = 0; i < size; i++) bytes[i] = binary.charCodeAt(i);
-    return new PeakStore(duration, bytes);
-  } catch {
-    return null;
-  }
+  const bytes = base64ToBytes(data, size);
+  return bytes ? new PeakStore(duration, bytes) : null;
 }
 
 export async function loadPeaks(key: string): Promise<PeakStore | null> {

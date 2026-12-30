@@ -1,10 +1,19 @@
 import { PitchSpeedEngine } from '@/core/audio/engine';
 import { MediaTap } from '@/core/audio/tap';
+import { formatReadout } from '@/core/harmony/format';
+import { HarmonySession } from '@/core/harmony/session';
 import { LoopController } from '@/core/loop/loop-controller';
 import { findPrimaryMedia, isProtectedMedia } from '@/core/media/find-media';
 import type { Message, PlayerState, PracticeState, Reply } from '@/core/messaging/messages';
 import { emptySongData, songKeyFromUrl } from '@/core/storage/song-data';
-import { loadTimelineVisible, saveTimelineVisible } from '@/core/storage/settings';
+import {
+  loadChordMode,
+  loadTimelineVisible,
+  saveChordMode,
+  saveTimelineVisible,
+} from '@/core/storage/settings';
+import type { ChordMode } from '@/core/harmony/chord-track';
+import { loadHarmony, saveHarmony } from '@/core/storage/harmony';
 import { loadSong, saveSong } from '@/core/storage/songs';
 import { loadPeaks, savePeaks } from '@/core/storage/waveform';
 import { Timeline } from '@/core/timeline/timeline';
@@ -19,6 +28,7 @@ interface Session {
   engine: PitchSpeedEngine;
   loops: LoopController;
   waveform: WaveformSession;
+  harmony: HarmonySession;
   /** Present only while the timeline is shown. */
   timeline: Timeline | null;
   /** Song whose data is currently in `loops`. */
@@ -35,6 +45,7 @@ export default defineContentScript({
     const sessions = new WeakMap<HTMLMediaElement, Session>();
     const processorUrl = browser.runtime.getURL('/soundtouch-processor.js');
     let timelineVisible = false;
+    let chordMode: ChordMode = 'all';
 
     function flush(s: Session): void {
       clearTimeout(s.saveTimer);
@@ -62,6 +73,15 @@ export default defineContentScript({
             media: s.media,
             loops: s.loops,
             getStore: () => s.waveform.store,
+            getHarmony: () => s.harmony.readout,
+            getShift: () => s.engine.semitones,
+            getChordTrack: () => s.harmony.track,
+            getChordMode: () => chordMode,
+            onChordModeChange: (mode) => {
+              chordMode = mode;
+              void saveChordMode(mode);
+              s.timeline?.invalidate();
+            },
             getNotice: () =>
               !songIsPlaying()
                 ? 'Ad playing. The timeline returns with the song.'
@@ -74,10 +94,12 @@ export default defineContentScript({
           s.timeline.mount(playerContainer());
         }
         void s.waveform.start().then(() => s.timeline?.invalidate());
+        void s.harmony.start();
       } else {
         s.timeline?.unmount();
         s.timeline = null;
         s.waveform.stop();
+        s.harmony.stop();
       }
     }
 
@@ -103,6 +125,13 @@ export default defineContentScript({
           () => s.timeline?.invalidate(),
           songIsPlaying,
         ),
+        harmony: new HarmonySession(
+          media,
+          tap,
+          { load: loadHarmony, save: saveHarmony },
+          () => s.timeline?.invalidate(),
+          songIsPlaying,
+        ),
         timeline: null,
         key: null,
         loaded: false,
@@ -117,6 +146,7 @@ export default defineContentScript({
       flush(s);
       s.key = key;
       s.waveform.setSong(key);
+      s.harmony.setSong(key);
       s.loaded = false;
       s.loops.load(emptySongData());
       if (!key) {
@@ -154,6 +184,7 @@ export default defineContentScript({
         loopEnabled: data.loopEnabled,
         pendingStart,
         markers: data.markers,
+        harmony: formatReadout(s.harmony.readout, s.engine.semitones),
       };
     }
 
@@ -249,13 +280,15 @@ export default defineContentScript({
       if (s) {
         flush(s);
         s.waveform.flush();
+        s.harmony.flush();
       }
     });
 
     // Read the saved setting before the first sync so the timeline appears straight away.
-    const ready = loadTimelineVisible()
-      .then((visible) => {
+    const ready = Promise.all([loadTimelineVisible(), loadChordMode()])
+      .then(([visible, mode]) => {
         timelineVisible = visible;
+        chordMode = mode;
       })
       .catch(() => undefined);
     void ready.then(sync);

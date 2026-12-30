@@ -1,3 +1,4 @@
+import type { ReadoutText } from '../harmony/format';
 import type { Loop, Marker } from '../loop/loop';
 
 export interface PracticeState {
@@ -10,6 +11,8 @@ export interface PracticeState {
   /** Start point waiting for the second A-B press. */
   pendingStart: number | null;
   markers: Marker[];
+  /** Chord, key and note as shown on the timeline (including any transposition). */
+  harmony: ReadoutText;
 }
 
 export interface PlayerState {

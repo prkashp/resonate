@@ -1,3 +1,12 @@
+import {
+  fewerThreshold,
+  chordModeLabel,
+  nextChordMode,
+  type ChordMode,
+  type ChordTrack,
+} from '../harmony/chord-track';
+import { chordName } from '../harmony/chords';
+import { formatReadout, type HarmonyReadout } from '../harmony/format';
 import type { LoopController } from '../loop/loop-controller';
 import { formatTime } from '../loop/loop';
 import type { PeakStore } from '../waveform/peaks';
@@ -9,9 +18,22 @@ export interface TimelineDeps {
   getStore: () => PeakStore | null;
   /** Message to show instead of a waveform (e.g. protected media), or null. */
   getNotice: () => string | null;
+  /** Chord, key and note heard so far, or null when not available. */
+  getHarmony: () => HarmonyReadout | null;
+  /** Semitones the song is currently transposed by, so we can show both keys. */
+  getShift: () => number;
+  /** Which chord was heard when, so chord names can be drawn along the song. */
+  getChordTrack: () => ChordTrack | null;
+  getChordMode: () => ChordMode;
+  /** Called when the user presses the chords button. */
+  onChordModeChange: (mode: ChordMode) => void;
 }
 
-const HEIGHT = 64;
+const HEIGHT = 88;
+/** Height of the chord row along the top. */
+const BAND = 22;
+const BUTTON_W = 104;
+const BUTTON_H = 18;
 const DRAG_THRESHOLD_PX = 4;
 const MEDIA_EVENTS = ['timeupdate', 'seeked', 'play', 'pause', 'durationchange', 'ratechange'];
 const SWALLOWED_EVENTS = ['click', 'dblclick', 'mousedown', 'mouseup', 'contextmenu'];
@@ -28,6 +50,7 @@ export class Timeline {
   private raf = 0;
   private width = 0;
   private hoverX: number | null = null;
+  private hoverY: number | null = null;
   private drag: Drag | null = null;
   private selection: { a: number; b: number } | null = null;
 
@@ -91,6 +114,16 @@ export class Timeline {
     return rect ? e.clientX - rect.left : 0;
   }
 
+  private yOf(e: PointerEvent): number {
+    const rect = this.canvas?.getBoundingClientRect();
+    return rect ? e.clientY - rect.top : 0;
+  }
+
+  private overButton(x: number, y: number): boolean {
+    const left = this.width - BUTTON_W - 6;
+    return x >= left && x <= left + BUTTON_W && y >= 2 && y <= 2 + BUTTON_H;
+  }
+
   private duration(): number {
     const d = this.deps.media.duration;
     return Number.isFinite(d) ? d : 0;
@@ -104,6 +137,11 @@ export class Timeline {
   private readonly onDown = (e: PointerEvent): void => {
     if (this.duration() === 0 || e.button !== 0) return;
     const x = this.xOf(e);
+    if (this.overButton(x, this.yOf(e))) {
+      this.deps.onChordModeChange(nextChordMode(this.deps.getChordMode()));
+      this.invalidate();
+      return;
+    }
     this.canvas?.setPointerCapture(e.pointerId);
     const hit = this.hit(x);
     if (hit.kind === 'loop-start' || hit.kind === 'loop-end') {
@@ -119,6 +157,7 @@ export class Timeline {
   private readonly onMove = (e: PointerEvent): void => {
     const x = this.xOf(e);
     this.hoverX = x;
+    this.hoverY = this.yOf(e);
     const duration = this.duration();
     const { drag } = this;
     if (drag?.mode === 'select') {
@@ -137,8 +176,9 @@ export class Timeline {
       }
     } else if (this.canvas) {
       const hit = this.hit(x);
-      this.canvas.style.cursor =
-        hit.kind === 'loop-start' || hit.kind === 'loop-end'
+      this.canvas.style.cursor = this.overButton(x, this.yOf(e))
+        ? 'pointer'
+        : hit.kind === 'loop-start' || hit.kind === 'loop-end'
           ? 'ew-resize'
           : hit.kind === 'marker'
             ? 'pointer'
@@ -160,6 +200,7 @@ export class Timeline {
 
   private readonly onLeave = (): void => {
     this.hoverX = null;
+    this.hoverY = null;
     this.invalidate();
   };
 
@@ -194,9 +235,12 @@ export class Timeline {
     }
 
     const { data } = this.deps.loops;
-    const mid = HEIGHT / 2;
+    const waveTop = BAND;
+    const waveHeight = HEIGHT - BAND;
+    const mid = waveTop + waveHeight / 2;
+    const px = timeToX(this.deps.media.currentTime, duration, width);
 
-    // Loop region, drawn behind the waveform.
+    // Loop region, drawn behind everything else.
     const sel = this.selection;
     const region = sel
       ? { start: Math.min(sel.a, sel.b), end: Math.max(sel.a, sel.b), on: true }
@@ -213,7 +257,8 @@ export class Timeline {
       ctx.fillRect(x1 - 1, 0, 2, HEIGHT);
     }
 
-    // Waveform. Parts not heard yet are a faint dotted line.
+    // Waveform. What has already played is bright, what is still ahead is dimmer, and parts
+    // not heard yet are a faint dotted line.
     const store = this.deps.getStore();
     const cols = store ? store.columns(width, duration) : new Float32Array(width).fill(-1);
     for (let x = 0; x < width; x++) {
@@ -225,12 +270,15 @@ export class Timeline {
         }
         continue;
       }
-      const h = Math.max(1, Math.sqrt(v) * (HEIGHT - 10));
-      ctx.fillStyle = 'rgba(255,255,255,0.8)';
+      const h = Math.max(1, Math.sqrt(v) * (waveHeight - 10));
+      ctx.fillStyle = x < px ? 'rgba(255,255,255,0.9)' : 'rgba(255,255,255,0.4)';
       ctx.fillRect(x, mid - h / 2, 1, h);
     }
 
-    // Markers.
+    this.drawChordBand(ctx, width, duration);
+    this.drawReadout(ctx, width);
+
+    // Markers: a line down the strip, with its flag just under the chord row.
     ctx.font = '11px system-ui, sans-serif';
     ctx.textBaseline = 'top';
     data.markers.forEach((m, i) => {
@@ -239,9 +287,9 @@ export class Timeline {
       ctx.fillRect(x, 0, 1, HEIGHT);
       const label = m.label || String(i + 1);
       const w = Math.min(70, ctx.measureText(label).width + 8);
-      ctx.fillRect(x, 0, w, 15);
+      ctx.fillRect(x, BAND + 1, w, 15);
       ctx.fillStyle = '#000';
-      ctx.fillText(label.length > 10 ? `${label.slice(0, 9)}…` : label, x + 4, 2);
+      ctx.fillText(label.length > 10 ? `${label.slice(0, 9)}…` : label, x + 4, BAND + 3);
     });
 
     // Pending A point.
@@ -253,7 +301,8 @@ export class Timeline {
     }
 
     // Hover time.
-    if (this.hoverX !== null && !this.drag) {
+    // Not over the chord row, where the button lives.
+    if (this.hoverX !== null && !this.drag && (this.hoverY ?? 0) >= BAND) {
       ctx.fillStyle = 'rgba(255,255,255,0.4)';
       ctx.fillRect(Math.round(this.hoverX), 0, 1, HEIGHT);
       ctx.fillStyle = '#fff';
@@ -263,8 +312,104 @@ export class Timeline {
     }
 
     // Playhead.
-    const px = timeToX(this.deps.media.currentTime, duration, width);
     ctx.fillStyle = '#ff3b30';
     ctx.fillRect(px - 1, 0, 2, HEIGHT);
+
+    this.drawChordButton(ctx, width);
+  }
+
+  /** Chord names along the top, where in the song they happen. The current one is highlighted. */
+  private drawChordBand(ctx: CanvasRenderingContext2D, width: number, duration: number): void {
+    const mode = this.deps.getChordMode();
+    const track = this.deps.getChordTrack();
+    if (mode === 'off' || !track) return;
+
+    const now = this.deps.media.currentTime;
+    // Names must not run under the button.
+    const labelLimit = width - BUTTON_W - 12;
+    let labelEnd = -Infinity;
+    ctx.font = 'bold 11px system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    const segments =
+      mode === 'fewer' ? track.dominant(fewerThreshold(width / duration)) : track.segments();
+    for (const seg of segments) {
+      const x0 = timeToX(seg.start, duration, width);
+      const w = timeToX(seg.end, duration, width) - x0;
+      if (w < 1) continue;
+      const current = now >= seg.start && now < seg.end;
+      ctx.fillStyle = current
+        ? 'rgba(255,179,0,0.9)'
+        : seg.chord.minor
+          ? 'rgba(170,120,255,0.55)'
+          : 'rgba(66,153,255,0.55)';
+      ctx.fillRect(x0 + 0.5, 2, Math.max(1, w - 1), BAND - 4);
+
+      // Where chords are packed tightly, a name is only drawn if there is room for it after
+      // the last name, so the ones that are shown stay readable.
+      const label = chordName(seg.chord);
+      const textWidth = ctx.measureText(label).width;
+      const left = x0 + 3;
+      if (left >= labelEnd + 4 && left + textWidth <= labelLimit) {
+        ctx.fillStyle = '#fff';
+        ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+        ctx.lineWidth = 3;
+        ctx.lineJoin = 'round';
+        ctx.strokeText(label, left, BAND / 2 + 0.5); // outline so it reads over any colour
+        ctx.fillText(label, left, BAND / 2 + 0.5);
+        labelEnd = left + textWidth;
+      }
+    }
+  }
+
+  /** The button that cycles all chords, fewer chords, off. */
+  private drawChordButton(ctx: CanvasRenderingContext2D, width: number): void {
+    const x = width - BUTTON_W - 6;
+    ctx.fillStyle = 'rgba(0,0,0,0.8)';
+    ctx.beginPath();
+    ctx.roundRect(x, 2, BUTTON_W, BUTTON_H, 5);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#fff';
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      chordModeLabel(this.deps.getChordMode()),
+      x + BUTTON_W / 2,
+      2 + BUTTON_H / 2 + 0.5,
+    );
+    ctx.textAlign = 'left';
+  }
+
+  /** The chord right now, plus key and note, in the bottom-right corner. */
+  private drawReadout(ctx: CanvasRenderingContext2D, width: number): void {
+    const harmony = this.deps.getHarmony();
+    if (!harmony) return;
+    const text = formatReadout(harmony, this.deps.getShift());
+    const detail = text.note ? `Key ${text.key}  ·  Note ${text.note}` : `Key ${text.key}`;
+
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = 'bold 19px system-ui, sans-serif';
+    const chordWidth = ctx.measureText(text.chord).width;
+    ctx.font = '11px system-ui, sans-serif';
+    const detailWidth = ctx.measureText(detail).width;
+
+    const boxWidth = Math.max(chordWidth, detailWidth) + 16;
+    const x = width - boxWidth - 6;
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.beginPath();
+    ctx.roundRect(x, HEIGHT - 48, boxWidth, 42, 6);
+    ctx.fill();
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 19px system-ui, sans-serif';
+    ctx.fillText(text.chord, x + boxWidth - 8, HEIGHT - 26);
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.fillText(detail, x + boxWidth - 8, HEIGHT - 12);
+    ctx.textAlign = 'left';
   }
 }

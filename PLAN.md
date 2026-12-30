@@ -57,7 +57,7 @@ Exit criteria: no audible glitches in the range above, under 3% extra CPU when i
 
 ## Phase 2: Studio (about 4–6 weeks)
 
-- Chord, key and tempo detection (essentia.js or a small ONNX model).
+- Chord, key and tempo detection. **Lightweight version done** (listens as the song plays; chords drawn along the timeline strip with an all / fewer / off button, plus current chord, key and note; see `src/core/harmony`). Still to do: a proper model for better chord accuracy (sevenths, inversions), tempo/beat detection, analysing the whole song up front instead of only what has been heard, key-aware note spelling (D♭ not C♯ in flat keys).
 - Stem separation with an open-licensed model (Demucs family, license-checked) on WebGPU with a WASM fallback, run in an offscreen document or worker, cached in IndexedDB.
 - Stem mixer (volume, mute, solo), count-in, practice sequences, practice ramp, formant control, EQ.
 - Tiers: free core with unlimited songs, paid for stems and chords beyond a quota.
@@ -74,6 +74,14 @@ Exit criteria: no audible glitches in the range above, under 3% extra CPU when i
 8. Metronome aligned to detected beats.
 9. Account-free sync: file export/import first, optional encrypted sync later.
 10. Firefox build: no offscreen documents or `tabCapture`, so audio work moves to content scripts and workers.
+
+## Frontend design step (later)
+
+Collected UI notes to handle together in a design pass, not one by one:
+
+- **Sliders should rest in the middle.** Speed currently runs 25-200% linearly, so 100% sits near the left while pitch 0 sits in the middle. Fix: run speed over 25-400% on a log scale, which puts 100% exactly in the centre and matches the product's range. Consider a "reset to 100% / 0" control and snapping near the centre.
+- Popup is plain; needs a real visual design, spacing and dark/light handling.
+- Keyboard-shortcut rebinding UI (Chrome only allows setting them on `chrome://extensions/shortcuts`).
 
 ## Risks
 

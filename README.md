@@ -19,11 +19,13 @@ Load `.output/chrome-mv3` via `chrome://extensions` > Developer mode > Load unpa
 
 ## Browser tests
 
-`npm run e2e` builds the extension, loads it into Chromium and drives a real YouTube video: speed, pitch, loops, markers, saved data, the waveform timeline, and ad handling. It needs network access and a Chromium from Playwright (`npx playwright-core install chromium`, or set `CHROME_PATH`). Use `VIDEO=<url>` to test another video. It is kept out of `npm test` because it depends on YouTube, which sometimes serves ads and changes its page. The test waits out real ads.
+`npm run e2e` builds the extension, loads it into Chromium and drives a real YouTube video: speed, pitch, loops, markers, saved data, the waveform timeline, chord and key detection, and ad handling. `e2e/harmony.mjs` runs on a real song (YouTube cuts off many videos in automated browsers after about 45 seconds, so only some tracks work; the default one does). It needs network access and a Chromium from Playwright (`npx playwright-core install chromium`, or set `CHROME_PATH`). Use `VIDEO=<url>` to test another video. It is kept out of `npm test` because it depends on YouTube, which sometimes serves ads and changes its page. The test waits out real ads.
 
 ## Layout
 
 - `src/core/audio`: pitch/speed engine (SoundTouch AudioWorklet) and pure maths
+- `src/core/harmony`: chord, key and note detection from the live audio (chroma, templates, YIN)
+- `src/core/timeline`: the waveform strip drawn over the video
 - `src/core/media`: finding the media element, DRM detection
 - `src/core/messaging`: typed popup/background/content messages
 - `src/entrypoints`: background, content script (YouTube), popup
