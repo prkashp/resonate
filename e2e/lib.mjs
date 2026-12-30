@@ -56,7 +56,7 @@ export function createReporter() {
 }
 
 /** Starts Chromium with the extension and opens the video, ready to play. */
-export async function launch({ results, log }) {
+export async function launch({ results, log }, { video: videoUrl = VIDEO, setup } = {}) {
   if (!existsSync(join(EXT, 'manifest.json'))) {
     throw new Error(`Build the extension first (npm run build): ${EXT} not found.`);
   }
@@ -89,8 +89,9 @@ export async function launch({ results, log }) {
     process.exit(1);
   }
 
+  await setup?.(ctx); // e.g. serve a fake page instead of the real site
   const page = await ctx.newPage();
-  await page.goto(VIDEO, { waitUntil: 'domcontentloaded' });
+  await page.goto(videoUrl, { waitUntil: 'domcontentloaded' });
   await page
     .locator('button:has-text("Accept all"), button:has-text("Reject all")')
     .first()
@@ -108,7 +109,7 @@ export async function launch({ results, log }) {
     )
     .then(() => true)
     .catch(() => false);
-  log('YouTube video loaded', ready);
+  log('video loaded', ready);
   if (!ready) {
     await page.screenshot({ path: join(SHOTS, 'fail-load.png') });
     await ctx.close();

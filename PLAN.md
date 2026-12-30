@@ -57,7 +57,7 @@ Exit criteria: no audible glitches in the range above, under 3% extra CPU when i
 
 ## Phase 2: Studio (about 4–6 weeks)
 
-- Chord, key and tempo detection. **Lightweight version done** (listens as the song plays; chords drawn along the timeline strip with an all / fewer / off button, plus current chord, key and note; see `src/core/harmony`). Still to do: a proper model for better chord accuracy (sevenths, inversions), tempo/beat detection, analysing the whole song up front instead of only what has been heard, key-aware note spelling (D♭ not C♯ in flat keys).
+- Chord, key and tempo detection. **Lightweight version done** (listens as the song plays; chords drawn along the timeline strip with an all / fewer / off button; in "all" mode names pop up above the strip Dock-style, biggest for the current chord, plus current chord, key and note; see `src/core/harmony`). Still to do: a proper model for better chord accuracy (sevenths, inversions), tempo/beat detection, analysing the whole song up front instead of only what has been heard, key-aware note spelling (D♭ not C♯ in flat keys).
 - Stem separation with an open-licensed model (Demucs family, license-checked) on WebGPU with a WASM fallback, run in an offscreen document or worker, cached in IndexedDB.
 - Stem mixer (volume, mute, solo), count-in, practice sequences, practice ramp, formant control, EQ.
 - Tiers: free core with unlimited songs, paid for stems and chords beyond a quota.

@@ -1,5 +1,5 @@
 // Harmony test: on a real song with a known key, the strip should show a sensible key,
-// changing chords, and a working all / fewer / off button.
+// changing chords, the Dock-style chord row, and a working all / fewer / off button.
 // Default track: "Never Gonna Give You Up" (A♭ major, relative minor F minor).
 // Other tracks: VIDEO=<url> EXPECT_KEYS="C major,A minor" node e2e/harmony.mjs
 import { SHOTS, createReporter, launch, sleep } from './lib.mjs';
@@ -84,7 +84,7 @@ await sleep(1500);
 const box = await page.evaluate(() => {
   const p = document.querySelector('#movie_player');
   const host = Array.from(p.children).find((c) => c.shadowRoot?.querySelector('canvas'));
-  const r = host.getBoundingClientRect();
+  const r = host.shadowRoot.querySelectorAll('canvas')[1].getBoundingClientRect(); // the strip
   return { x: r.x, y: r.y, w: r.width, h: r.height };
 });
 const mode = () =>
@@ -104,16 +104,49 @@ const pressButton = async () => {
 
 await waitNoAd('before chord row checks');
 
+// The Dock-style row is its own canvas above the strip: drawn in "all" mode only.
+const lensPixels = () =>
+  page.evaluate(() => {
+    const p = document.querySelector('#movie_player');
+    const host = Array.from(p.children).find((c) => c.shadowRoot?.querySelector('canvas'));
+    const c = host.shadowRoot.querySelectorAll('canvas')[0];
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++;
+    return n;
+  });
+log('Dock row is drawn in "all" mode', (await lensPixels()) > 500, `pixels=${await lensPixels()}`);
+
+// Frames while playing, to see chords grow as they approach the playhead and shrink after.
+await video(() => {
+  document.querySelector('video').currentTime = 12;
+});
+for (let i = 0; i < 4; i++) {
+  await sleep(i === 0 ? 1200 : 900);
+  await page.screenshot({
+    path: join(SHOTS, `dock-${i}.png`),
+    clip: { x: 0, y: Math.max(0, box.y - 70), width: 920, height: box.h + 80 },
+  });
+}
+await video(() => {
+  document.querySelector('video').currentTime = 30;
+});
+await sleep(1500);
+
 await shoot('chords-all.png');
 log('chord mode starts as "all"', (await mode()) === 'all');
 await pressButton();
 log('button switches to "fewer"', (await mode()) === 'fewer', await mode());
+log('Dock row is hidden in "fewer" mode', (await lensPixels()) === 0);
 await shoot('chords-fewer.png');
 await pressButton();
 log('button switches to "off"', (await mode()) === 'off', await mode());
+log('Dock row is hidden in "off" mode', (await lensPixels()) === 0);
 await shoot('chords-off.png');
 await pressButton();
 log('button goes back to "all"', (await mode()) === 'all', await mode());
+await sleep(600);
+log('Dock row returns in "all" mode', (await lensPixels()) > 500);
 const paused = await video(() => document.querySelector('video').paused);
 log('pressing the button does not pause the video', !paused);
 

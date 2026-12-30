@@ -163,14 +163,14 @@ await page.screenshot({ path: join(SHOTS, 'timeline.png') });
 const box = await page.evaluate(() => {
   const p = document.querySelector('#movie_player');
   const host = Array.from(p.children).find((c) => c.shadowRoot?.querySelector('canvas'));
-  const r = host.getBoundingClientRect();
+  const r = host.shadowRoot.querySelectorAll('canvas')[1].getBoundingClientRect(); // the strip
   return { x: r.x, y: r.y, w: r.width, h: r.height };
 });
 console.log('timeline box', JSON.stringify(box));
 const wave = await page.evaluate(() => {
   const p = document.querySelector('#movie_player');
   const host = Array.from(p.children).find((c) => c.shadowRoot?.querySelector('canvas'));
-  const c = host.shadowRoot.querySelector('canvas');
+  const c = host.shadowRoot.querySelectorAll('canvas')[1]; // the strip
   const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
   let bright = 0;
   for (let i = 0; i < d.length; i += 4)

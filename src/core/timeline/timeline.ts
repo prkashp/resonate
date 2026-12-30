@@ -11,6 +11,7 @@ import type { LoopController } from '../loop/loop-controller';
 import { formatTime } from '../loop/loop';
 import type { PeakStore } from '../waveform/peaks';
 import { hitTest, timeToX, xToTime, type Hit } from './geometry';
+import { layoutLens } from './lens';
 
 export interface TimelineDeps {
   media: HTMLMediaElement;
@@ -30,6 +31,8 @@ export interface TimelineDeps {
 }
 
 const HEIGHT = 88;
+/** Room above the strip where the magnified chords pop up. */
+const LENS = 56;
 /** Height of the chord row along the top. */
 const BAND = 22;
 const BUTTON_W = 104;
@@ -46,6 +49,7 @@ type Drag =
 export class Timeline {
   private host: HTMLDivElement | null = null;
   private canvas: HTMLCanvasElement | null = null;
+  private lens: HTMLCanvasElement | null = null;
   private observer: ResizeObserver | null = null;
   private raf = 0;
   private width = 0;
@@ -59,7 +63,8 @@ export class Timeline {
   mount(parent: HTMLElement): void {
     if (this.host) return;
     const host = document.createElement('div');
-    host.style.cssText = `position:absolute;left:12px;right:12px;bottom:64px;height:${HEIGHT}px;z-index:60;`;
+    // The host lets clicks through; only the strip itself takes them.
+    host.style.cssText = `position:absolute;left:12px;right:12px;bottom:64px;height:${LENS + HEIGHT}px;z-index:60;pointer-events:none;`;
     // Keep clicks from reaching the page, which would pause the video or toggle fullscreen.
     for (const type of SWALLOWED_EVENTS) host.addEventListener(type, (e) => e.stopPropagation());
 
@@ -67,8 +72,11 @@ export class Timeline {
     const canvas = document.createElement('canvas');
     canvas.setAttribute('role', 'img');
     canvas.setAttribute('aria-label', 'Song timeline. Click to jump, drag to loop a section.');
-    canvas.style.cssText = `display:block;width:100%;height:${HEIGHT}px;border-radius:6px;touch-action:none;`;
-    shadow.append(canvas);
+    canvas.style.cssText = `position:absolute;left:0;top:${LENS}px;width:100%;height:${HEIGHT}px;border-radius:6px;touch-action:none;pointer-events:auto;`;
+    const lens = document.createElement('canvas');
+    lens.setAttribute('aria-hidden', 'true');
+    lens.style.cssText = `position:absolute;left:0;top:0;width:100%;height:${LENS}px;pointer-events:none;`;
+    shadow.append(lens, canvas);
     parent.append(host);
 
     canvas.addEventListener('pointerdown', this.onDown);
@@ -82,6 +90,7 @@ export class Timeline {
     this.observer.observe(host);
     this.host = host;
     this.canvas = canvas;
+    this.lens = lens;
     this.invalidate();
   }
 
@@ -93,6 +102,7 @@ export class Timeline {
     this.host?.remove();
     this.host = null;
     this.canvas = null;
+    this.lens = null;
     this.observer = null;
   }
 
@@ -221,6 +231,20 @@ export class Timeline {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, HEIGHT);
 
+    // The row above the strip, cleared every frame.
+    const lensCtx = this.lens?.getContext('2d') ?? null;
+    if (this.lens && lensCtx) {
+      if (
+        this.lens.width !== Math.floor(width * dpr) ||
+        this.lens.height !== Math.floor(LENS * dpr)
+      ) {
+        this.lens.width = Math.floor(width * dpr);
+        this.lens.height = Math.floor(LENS * dpr);
+      }
+      lensCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      lensCtx.clearRect(0, 0, width, LENS);
+    }
+
     ctx.fillStyle = 'rgba(0,0,0,0.6)';
     ctx.fillRect(0, 0, width, HEIGHT);
 
@@ -276,6 +300,7 @@ export class Timeline {
     }
 
     this.drawChordBand(ctx, width, duration);
+    if (lensCtx) this.drawLens(lensCtx, width);
     this.drawReadout(ctx, width);
 
     // Markers: a line down the strip, with its flag just under the chord row.
@@ -346,6 +371,8 @@ export class Timeline {
 
       // Where chords are packed tightly, a name is only drawn if there is room for it after
       // the last name, so the ones that are shown stay readable.
+      // In "all" mode the names pop up above the strip instead (see drawLens).
+      if (mode !== 'fewer') continue;
       const label = chordName(seg.chord);
       const textWidth = ctx.measureText(label).width;
       const left = x0 + 3;
@@ -358,6 +385,70 @@ export class Timeline {
         ctx.fillText(label, left, BAND / 2 + 0.5);
         labelEnd = left + textWidth;
       }
+    }
+  }
+
+  /**
+   * "All chords" mode: names pop up above the strip like icons in the macOS Dock. The chord
+   * playing now is the biggest, the ones either side shrink away, and the sizes slide along
+   * with the song.
+   */
+  private drawLens(ctx: CanvasRenderingContext2D, width: number): void {
+    if (this.deps.getChordMode() !== 'all') return;
+    const track = this.deps.getChordTrack();
+    const duration = this.duration();
+    if (!track || duration === 0) return;
+    // Brief flickers are left out here: they would make the row twitch.
+    const segments = track.segments(1);
+    if (segments.length === 0) return;
+
+    const BASE_FONT = 11;
+    const font = (scale: number): string => `bold ${BASE_FONT * scale}px system-ui, sans-serif`;
+    const now = this.deps.media.currentTime;
+    const pills = layoutLens(segments, now, (label, scale) => {
+      ctx.font = font(scale);
+      return ctx.measureText(label).width;
+    });
+
+    // Keep the whole row on screen when the playhead is near an edge.
+    const anchor = timeToX(now, duration, width);
+    let shift = 0;
+    const left = Math.min(...pills.map((p) => anchor + p.center - p.width / 2));
+    const right = Math.max(...pills.map((p) => anchor + p.center + p.width / 2));
+    if (left < 4) shift = 4 - left;
+    else if (right > width - 4) shift = width - 4 - right;
+
+    // Far ones first so the nearest are drawn on top.
+    const nearest = pills.reduce((a, b) => (b.scale > a.scale ? b : a));
+    for (const pill of [...pills].sort((a, b) => a.scale - b.scale)) {
+      const size = BASE_FONT * pill.scale;
+      const h = size * 1.5;
+      const x = anchor + shift + pill.center - pill.width / 2;
+      const y = LENS - 4 - h; // sits on the strip and grows upward
+      const isNow = pill === nearest;
+
+      ctx.save();
+      ctx.globalAlpha = 0.5 + 0.5 * pill.nearness;
+      ctx.shadowColor = 'rgba(0,0,0,0.6)';
+      ctx.shadowBlur = isNow ? 10 : 4;
+      ctx.fillStyle = isNow
+        ? 'rgba(255,179,0,0.95)'
+        : pill.chord.minor
+          ? 'rgba(150,100,235,0.92)'
+          : 'rgba(50,130,240,0.92)';
+      ctx.beginPath();
+      ctx.roundRect(x, y, pill.width, h, Math.min(10, h / 3));
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      ctx.globalAlpha = 0.6 + 0.4 * pill.nearness;
+      ctx.font = font(pill.scale);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = isNow ? '#000' : '#fff';
+      ctx.fillText(chordName(pill.chord), x + pill.width / 2, y + h / 2 + size * 0.05);
+      ctx.restore();
     }
   }
 

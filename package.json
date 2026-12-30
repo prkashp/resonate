@@ -16,7 +16,7 @@
     "test": "vitest run",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "e2e": "npm run build && node e2e/features.mjs && node e2e/ads.mjs && node e2e/harmony.mjs"
+    "e2e": "npm run build && node e2e/features.mjs && node e2e/ads.mjs && node e2e/synthetic.mjs && node e2e/harmony.mjs"
   },
   "devDependencies": {
     "@tsconfig/svelte": "^5.0.8",
